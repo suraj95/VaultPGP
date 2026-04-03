@@ -91,18 +91,30 @@
 
       <!-- Sign -->
       <section id="panel-sign" class="tab-panel{% if tab.id == 'sign' %} is-active{% endif %}" role="tabpanel" aria-labelledby="tab-sign" {% if tab.id != 'sign' %}hidden{% endif %}>
-        <p class="panel-desc">Sign text with your secret key — detached or clearsigned.</p>
+        <p class="panel-desc">Default: <strong>sign + encrypt</strong> to your public key — output is an armored <code>BEGIN PGP MESSAGE</code> block you can paste into <strong>Decrypt</strong> to read the message. Other modes are for Verify or tooling.</p>
         {% if not has_secret_key %}<p class="hint inline-hint">Set <code>OPENPGP_PRIVATE_KEY</code> in <code>.env</code> and restart.</p>{% endif %}
+        {% if not has_public_key %}<p class="hint inline-hint">For the default mode, also set <code>OPENPGP_PUBLIC_KEY</code> (same identity as your secret key).</p>{% endif %}
         {% if sign_error %}<div class="banner banner-error">{{ sign_error }}</div>{% endif %}
-        {% if sign_output %}<div class="banner banner-ok">Signature generated.</div>{% endif %}
+        {% if sign_output %}<div class="banner banner-ok">{% if sign_mode == 'encrypted_signed' %}Signed and encrypted — paste the output into Decrypt.{% else %}Signature generated.{% endif %}</div>{% endif %}
 
         <form method="post" action="{{ url_for('sign') }}" class="stack">
           <label for="sign-message">Message</label>
           <textarea id="sign-message" name="message" rows="8" required>{{ sign_message or '' }}</textarea>
-          <label class="inline-check">
-            <input type="checkbox" name="detached" value="1" {% if sign_detached is not defined or sign_detached %}checked{% endif %}>
-            Detached signature (off = clearsigned)
-          </label>
+          <fieldset class="sign-output-modes">
+            <legend class="sr-only">Output format</legend>
+            <label class="radio-label">
+              <input type="radio" name="sign_mode" value="encrypted_signed" {% if sign_mode is not defined or sign_mode == 'encrypted_signed' %}checked{% endif %}>
+              For <strong>Decrypt</strong> — encrypt + sign (armored PGP message)
+            </label>
+            <label class="radio-label">
+              <input type="radio" name="sign_mode" value="clearsigned" {% if sign_mode == 'clearsigned' %}checked{% endif %}>
+              Clearsigned — for <strong>Verify</strong> (message + inline signature)
+            </label>
+            <label class="radio-label">
+              <input type="radio" name="sign_mode" value="detached" {% if sign_mode == 'detached' %}checked{% endif %}>
+              Detached signature only
+            </label>
+          </fieldset>
           <button type="submit" class="btn-primary" {% if not has_secret_key %}disabled{% endif %}>Sign</button>
         </form>
 

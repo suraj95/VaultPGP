@@ -1,5 +1,5 @@
 import base64
-from typing import Any, Literal
+from typing import Any, Literal, cast
 
 from fastapi import APIRouter, HTTPException, Request
 from fastapi.responses import HTMLResponse, JSONResponse, PlainTextResponse
@@ -100,14 +100,41 @@ def _verify_result_payload(v: Any) -> dict[str, Any]:
 
 
 def _verify_error_display(v: Any) -> str:
-    """Shorter UI message when the only issue is a missing signer key."""
+    """Map GnuPG / python-gnupg outcomes to short UI copy."""
     stderr = (getattr(v, "stderr", None) or "").strip()
+    status = (getattr(v, "status", None) or "").strip()
+
     if not v.valid and ("NO_PUBKEY" in stderr or "No public key" in stderr):
         return (
             "GnuPG does not have the signer's public key. Paste their armored "
             "public key in “Signer's public key” below and verify again."
         )
-    return (getattr(v, "status", None) or stderr or "Invalid signature.").strip()
+
+    # No valid signature material (NODATA → FAILURE gpg-exit 33554433 = GPG_ERR_GENERAL).
+    if not v.valid and _verify_looks_like_missing_openpgp_data(status, stderr):
+        return (
+            "GnuPG did not find a valid OpenPGP signature in what you submitted. "
+            "For a **clearsigned** message, paste the whole block from "
+            "-----BEGIN PGP SIGNED MESSAGE----- through -----END PGP SIGNATURE-----. "
+            "For **detached** verification, put the exact original text in “Original message” "
+            "and only the armored detached signature in “Detached signature” (not ciphertext)."
+        )
+
+    return (status or stderr or "Invalid signature.").strip()
+
+
+def _verify_looks_like_missing_openpgp_data(status: str, stderr: str) -> bool:
+    # BADSIG / valid parses also end with FAILURE gpg-exit 33554433 — do not treat as "no data".
+    if any(x in stderr for x in ("BADSIG", "ERRSIG", "GOODSIG", "VALIDSIG", "EXPKEYSIG", "REVKEYSIG")):
+        return False
+    s = f"{status}\n{stderr}".lower()
+    if "[gnupg:] nodata" in s or "no valid openpgp data found" in s:
+        return True
+    if status == "signature expected but not found":
+        return True
+    if status.startswith("error - ") and "gpg-exit" in status and "nodata" in s:
+        return True
+    return False
 
 
 # --- Request bodies (JSON) / same field names as HTML forms ---
@@ -138,9 +165,29 @@ class DecryptBody(BaseModel):
     ciphertext: str
 
 
+SignOutputMode = Literal["encrypted_signed", "clearsigned", "detached"]
+
+
 class SignBody(BaseModel):
     message: str
-    detached: bool = Field(default=True, description="True = detached armored signature")
+    output: SignOutputMode = Field(
+        default="encrypted_signed",
+        description=(
+            "encrypted_signed: armored PGP MESSAGE (signed+encrypted to OPENPGP_PUBLIC_KEY); "
+            "paste into Decrypt. Other values: clearsigned or detached signature armor."
+        ),
+    )
+
+    @model_validator(mode="before")
+    @classmethod
+    def _legacy_detached(cls, data: Any) -> Any:
+        if not isinstance(data, dict) or "output" in data:
+            return data
+        if "detached" not in data:
+            return data
+        raw = data["detached"]
+        det = raw in (True, "true", "True", "1", 1, "yes", "on")
+        return {**data, "output": "detached" if det else "clearsigned"}
 
 
 class VerifyBody(BaseModel):
@@ -329,18 +376,33 @@ async def decrypt(request: Request):
 @router.post("/sign")
 async def sign(request: Request):
     svc = _pgp(request)
+    settings = _settings(request)
     if "application/json" in request.headers.get("content-type", ""):
         raw = await request.json()
         body = SignBody.model_validate(raw)
-        message, detached = body.message, body.detached
+        message, out_mode = body.message, body.output
     else:
         form = await request.form()
         message = str(form.get("message", ""))
-        detached = form.get("detached") in ("1", "true", "on", "yes")
+        raw_mode = str(form.get("sign_mode", "encrypted_signed")).strip().lower()
+        if raw_mode in ("encrypted_signed", "clearsigned", "detached"):
+            out_mode = cast(SignOutputMode, raw_mode)
+        else:
+            out_mode = "encrypted_signed"
 
     try:
-        sig_out = svc.sign(message, detached=detached)
-    except RuntimeError as e:
+        if out_mode == "encrypted_signed":
+            pub = settings.public_key_armored()
+            if not pub:
+                raise ValueError(
+                    "Set OPENPGP_PUBLIC_KEY in .env to produce signed+encrypted output for Decrypt."
+                )
+            sig_out = svc.encrypt_and_sign(message, pub)
+        elif out_mode == "clearsigned":
+            sig_out = svc.sign(message, detached=False)
+        else:
+            sig_out = svc.sign(message, detached=True)
+    except (RuntimeError, ValueError) as e:
         if _wants_armored_plain_response(request):
             return PlainTextResponse(str(e), status_code=400)
         if _accepts_application_json_response(request):
@@ -353,7 +415,7 @@ async def sign(request: Request):
             sign_error=str(e),
             sign_output=None,
             sign_message=message,
-            sign_detached=detached,
+            sign_mode=out_mode,
         )
         return t.TemplateResponse(request, "index.html", ctx)
 
@@ -363,9 +425,9 @@ async def sign(request: Request):
     if _accepts_application_json_response(request):
         return {
             "ok": True,
+            "output": out_mode,
             "signature": sig_out,
             "signature_b64": base64.b64encode(sig_out.encode("utf-8")).decode("ascii"),
-            "detached": detached,
         }
 
     if _json_request_body(request):
@@ -377,7 +439,7 @@ async def sign(request: Request):
         sign_error=None,
         sign_output=sig_out,
         sign_message=message,
-        sign_detached=detached,
+        sign_mode=out_mode,
     )
     return t.TemplateResponse(request, "index.html", ctx)
 

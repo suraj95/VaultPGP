@@ -2,6 +2,10 @@
 
 FastAPI app for OpenPGP **encrypt**, **decrypt**, **sign**, and **verify**, with an integrated **web UI** (tabbed workspace) and a **JSON API** (`/docs`).
 
+![VaultPGP web UI — Encrypt, Decrypt, Sign, and Verify](./screenshot.png)
+
+---
+
 Configure keys in **`.env`**:
 
 | Variable | Purpose |
@@ -66,6 +70,7 @@ The home page is a **single workspace** with:
 - **URL hash** — switching tabs updates the address (e.g. `#verify`). You can bookmark or share `http://127.0.0.1:8000#decrypt`.
 - **Copy** — buttons on outputs use the clipboard when the browser allows it.
 - **Verify** — large field for a full **clearsigned** block; optional **signer's public key** when the signature is from someone else (otherwise GnuPG returns “no public key”). **Detached** verify is under an expandable section.
+- **Sign** — default output is **signed + encrypted** to `OPENPGP_PUBLIC_KEY` (armored `BEGIN PGP MESSAGE`) so you can paste it into **Decrypt**. Clearsigned and detached-only modes are available as radio options.
 
 A short footer links to **OpenAPI** at `/docs`.
 
@@ -85,7 +90,7 @@ Four `POST` endpoints. Use **JSON** (`Content-Type: application/json`) with the 
 |----------|-----------|
 | `/encrypt` | `plaintext`, `recipient_mode` (`"self"` \| `"other"`), and `recipient_public_key` when `recipient_mode` is `"other"` |
 | `/decrypt` | `ciphertext` (pasted ciphertext is normalized: literal `\n`, `%0A`, etc.) |
-| `/sign` | `message`, `detached` (boolean, default `true`) — signing uses the fingerprint of the secret key imported from `.env` so GnuPG picks the right key in the ephemeral keyring. |
+| `/sign` | `message`, `output`: `encrypted_signed` (default, signed+encrypted armored **PGP MESSAGE** for `OPENPGP_PUBLIC_KEY` — paste into **Decrypt**), `clearsigned`, or `detached`. Legacy: `detached` boolean still maps to `output` when `output` is omitted. |
 | `/verify` | **Clearsigned:** `clearsigned` or `signed_message` — full block through `END PGP SIGNATURE`. **Detached:** `message` + `signature`. **`signer_public_key`** (optional armored public key) — use when GnuPG reports `NO_PUBKEY` / “Can't check signature: No public key” (the app’s keyring only has your `.env` keys unless you supply the signer’s key). |
 
 Interactive docs: **http://127.0.0.1:8000/docs**

@@ -27,6 +27,12 @@ class PGPService:
         self._openpgp_passphrase = openpgp_passphrase
         self._default_signing_fingerprint = default_signing_fingerprint
 
+    @property
+    def _gpg_passphrase(self) -> str | None:
+        """python-gnupg treats passphrase='' like a set passphrase (enables --passphrase-fd) — use None instead."""
+        p = self._openpgp_passphrase
+        return None if p is None or p == "" else p
+
     @staticmethod
     def _new_gpg_home() -> tuple[tempfile.TemporaryDirectory[str], gnupg.GPG]:
         tmp = tempfile.TemporaryDirectory(prefix="vaultpgp-gnupg-")
@@ -119,12 +125,32 @@ class PGPService:
             raise RuntimeError(result.status or "Encryption failed.")
         return str(result)
 
+    def encrypt_and_sign(self, plaintext: str, recipient_public_armored: str) -> str:
+        """Sign then encrypt to recipient; armored PGP MESSAGE suitable for :meth:`decrypt`."""
+        if not self.has_secret_key:
+            raise RuntimeError("Set OPENPGP_PRIVATE_KEY in .env to sign.")
+        imp = self._gpg.import_keys(recipient_public_armored.strip())
+        if not imp.fingerprints:
+            raise ValueError("No valid OpenPGP public key found for the recipient.")
+        fp = imp.fingerprints[0]
+        sign_arg: str | bool = self._default_signing_fingerprint or True
+        result = self._gpg.encrypt(
+            plaintext,
+            fp,
+            always_trust=True,
+            sign=sign_arg,
+            passphrase=self._gpg_passphrase,
+        )
+        if not result.ok:
+            raise RuntimeError(result.status or "Encrypt/sign failed.")
+        return str(result)
+
     def decrypt(self, ciphertext: str) -> str:
         if not self.has_secret_key:
             raise RuntimeError("Set OPENPGP_PRIVATE_KEY in .env to decrypt.")
         result = self._gpg.decrypt(
             ciphertext.strip(),
-            passphrase=self._openpgp_passphrase,
+            passphrase=self._gpg_passphrase,
             always_trust=True,
         )
         if not result.ok:
@@ -134,7 +160,7 @@ class PGPService:
     def sign(self, message: str, *, detached: bool = True) -> str:
         if not self.has_secret_key:
             raise RuntimeError("Set OPENPGP_PRIVATE_KEY in .env to sign.")
-        kw: dict = {"passphrase": self._openpgp_passphrase}
+        kw: dict = {"passphrase": self._gpg_passphrase}
         if self._default_signing_fingerprint:
             # Ephemeral keyring: gpg must be told which secret key signs (avoids INV_SGNR).
             kw["keyid"] = self._default_signing_fingerprint

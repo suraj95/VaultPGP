@@ -1,0 +1,35 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>{% block title %}VaultPGP{% endblock %}</title>
+  <link rel="stylesheet" href="{{ url_for('static', path='style.css') }}">
+</head>
+<body>
+  <header class="site-header">
+    <div class="brand">
+      <h1><a href="{{ url_for('home') }}">VaultPGP</a></h1>
+      <p class="tagline">Encrypt, decrypt, sign & verify — OpenPGP in the browser</p>
+    </div>
+    <a href="/docs" class="link-docs">API docs</a>
+  </header>
+
+  {% if bootstrap_error %}
+  <div class="banner banner-warn banner-global" role="alert">
+    <strong>Setup:</strong> {{ bootstrap_error }}
+    You can still encrypt (paste a public key) and verify clearsigned messages.
+  </div>
+  {% endif %}
+
+  {% if not gpg_ok %}
+  <div class="banner banner-error banner-global" role="alert">
+    <code>gpg</code> was not found on PATH. Install GnuPG and restart the app.
+  </div>
+  {% endif %}
+
+  <main class="main">
+    {% block content %}{% endblock %}
+  </main>
+</body>
+</html>

@@ -1,0 +1,223 @@
+{% extends "base.html" %}
+{% block title %}VaultPGP{% endblock %}
+
+{# After a POST, open the tab that produced a result #}
+{% set tab = namespace(id='encrypt') %}
+{% if verify_attempted %}{% set tab.id = 'verify' %}
+{% elif sign_error or sign_output %}{% set tab.id = 'sign' %}
+{% elif decrypt_error or decrypt_plain %}{% set tab.id = 'decrypt' %}
+{% elif encrypt_error or encrypt_cipher %}{% set tab.id = 'encrypt' %}
+{% endif %}
+
+{% block content %}
+<div class="app-shell">
+  <aside class="status-bar" aria-label="Key status">
+    <span class="chip {% if gpg_ok %}chip-ok{% else %}chip-bad{% endif %}">GnuPG</span>
+    <span class="chip {% if has_secret_key %}chip-ok{% else %}chip-warn{% endif %}">Secret key</span>
+    <span class="chip {% if has_public_key %}chip-ok{% else %}chip-warn{% endif %}">Public key</span>
+  </aside>
+
+  <div class="workspace" id="workspace" data-active-tab="{{ tab.id }}">
+    <div class="tabs" role="tablist" aria-label="Actions">
+      <button type="button" class="tab{% if tab.id == 'encrypt' %} is-active{% endif %}" role="tab" id="tab-encrypt" data-tab="encrypt" aria-controls="panel-encrypt" aria-selected="{{ 'true' if tab.id == 'encrypt' else 'false' }}">Encrypt</button>
+      <button type="button" class="tab{% if tab.id == 'decrypt' %} is-active{% endif %}" role="tab" id="tab-decrypt" data-tab="decrypt" aria-controls="panel-decrypt" aria-selected="{{ 'true' if tab.id == 'decrypt' else 'false' }}">Decrypt</button>
+      <button type="button" class="tab{% if tab.id == 'sign' %} is-active{% endif %}" role="tab" id="tab-sign" data-tab="sign" aria-controls="panel-sign" aria-selected="{{ 'true' if tab.id == 'sign' else 'false' }}">Sign</button>
+      <button type="button" class="tab{% if tab.id == 'verify' %} is-active{% endif %}" role="tab" id="tab-verify" data-tab="verify" aria-controls="panel-verify" aria-selected="{{ 'true' if tab.id == 'verify' else 'false' }}">Verify</button>
+    </div>
+
+    <div class="tab-panels">
+      <!-- Encrypt -->
+      <section id="panel-encrypt" class="tab-panel{% if tab.id == 'encrypt' %} is-active{% endif %}" role="tabpanel" aria-labelledby="tab-encrypt" {% if tab.id != 'encrypt' %}hidden{% endif %}>
+        <p class="panel-desc">Lock a message with the recipient’s OpenPGP public key (or yours from <code>.env</code>).</p>
+        {% if encrypt_error %}<div class="banner banner-error">{{ encrypt_error }}</div>{% endif %}
+        {% if encrypt_cipher %}<div class="banner banner-ok">Ciphertext is ready — copy below.</div>{% endif %}
+        {% if not has_public_key %}<p class="hint inline-hint">Add <code>OPENPGP_PUBLIC_KEY</code> to <code>.env</code> to use “My public key”.</p>{% endif %}
+
+        <form method="post" action="{{ url_for('encrypt') }}" class="stack">
+          <label for="plaintext">Message</label>
+          <textarea id="plaintext" name="plaintext" rows="5" required placeholder="Type your message…">{{ plaintext or '' }}</textarea>
+
+          <fieldset class="recipient-fieldset">
+            <legend class="field-label">Recipient</legend>
+            <label class="inline-check">
+              <input type="radio" name="recipient_mode" value="self" {% if recipient_mode == 'self' %}checked{% endif %} {% if not has_public_key %}disabled{% endif %}>
+              My key (<code>.env</code>)
+            </label>
+            <label class="inline-check">
+              <input type="radio" name="recipient_mode" value="other" {% if recipient_mode != 'self' %}checked{% endif %}>
+              Someone else — paste their public key
+            </label>
+          </fieldset>
+
+          <label for="recipient_public_key">Their public key (armored)</label>
+          <textarea id="recipient_public_key" name="recipient_public_key" rows="8" class="mono" placeholder="-----BEGIN PGP PUBLIC KEY BLOCK-----">{{ recipient_public_key or '' }}</textarea>
+          <button type="submit" class="btn-primary">Encrypt</button>
+        </form>
+
+        {% if encrypt_cipher %}
+        <div class="output-block">
+          <div class="output-head">
+            <label for="enc-out">Ciphertext</label>
+            <button type="button" class="btn-secondary btn-copy" data-copy="enc-out">Copy</button>
+          </div>
+          <textarea id="enc-out" class="mono" rows="10" readonly>{{ encrypt_cipher }}</textarea>
+        </div>
+        {% endif %}
+      </section>
+
+      <!-- Decrypt -->
+      <section id="panel-decrypt" class="tab-panel{% if tab.id == 'decrypt' %} is-active{% endif %}" role="tabpanel" aria-labelledby="tab-decrypt" {% if tab.id != 'decrypt' %}hidden{% endif %}>
+        <p class="panel-desc">Unlock armored ciphertext with your secret key from <code>.env</code>.</p>
+        {% if not has_secret_key %}<p class="hint inline-hint">Set <code>OPENPGP_PRIVATE_KEY</code> in <code>.env</code> and restart.</p>{% endif %}
+        {% if decrypt_error %}<div class="banner banner-error">{{ decrypt_error }}</div>{% endif %}
+        {% if decrypt_plain %}<div class="banner banner-ok">Decrypted successfully.</div>{% endif %}
+
+        <form method="post" action="{{ url_for('decrypt') }}" class="stack">
+          <label for="ciphertext">Ciphertext</label>
+          <textarea id="ciphertext" name="ciphertext" rows="12" class="mono" required placeholder="-----BEGIN PGP MESSAGE-----">{{ ciphertext or '' }}</textarea>
+          <button type="submit" class="btn-primary" {% if not has_secret_key %}disabled{% endif %}>Decrypt</button>
+        </form>
+
+        {% if decrypt_plain %}
+        <div class="output-block">
+          <div class="output-head">
+            <label for="dec-out">Plaintext</label>
+            <button type="button" class="btn-secondary btn-copy" data-copy="dec-out">Copy</button>
+          </div>
+          <textarea id="dec-out" rows="6" readonly>{{ decrypt_plain }}</textarea>
+        </div>
+        {% endif %}
+      </section>
+
+      <!-- Sign -->
+      <section id="panel-sign" class="tab-panel{% if tab.id == 'sign' %} is-active{% endif %}" role="tabpanel" aria-labelledby="tab-sign" {% if tab.id != 'sign' %}hidden{% endif %}>
+        <p class="panel-desc">Sign text with your secret key — detached or clearsigned.</p>
+        {% if not has_secret_key %}<p class="hint inline-hint">Set <code>OPENPGP_PRIVATE_KEY</code> in <code>.env</code> and restart.</p>{% endif %}
+        {% if sign_error %}<div class="banner banner-error">{{ sign_error }}</div>{% endif %}
+        {% if sign_output %}<div class="banner banner-ok">Signature generated.</div>{% endif %}
+
+        <form method="post" action="{{ url_for('sign') }}" class="stack">
+          <label for="sign-message">Message</label>
+          <textarea id="sign-message" name="message" rows="8" required>{{ sign_message or '' }}</textarea>
+          <label class="inline-check">
+            <input type="checkbox" name="detached" value="1" {% if sign_detached is not defined or sign_detached %}checked{% endif %}>
+            Detached signature (off = clearsigned)
+          </label>
+          <button type="submit" class="btn-primary" {% if not has_secret_key %}disabled{% endif %}>Sign</button>
+        </form>
+
+        {% if sign_output %}
+        <div class="output-block">
+          <div class="output-head">
+            <label for="sign-out">Output</label>
+            <button type="button" class="btn-secondary btn-copy" data-copy="sign-out">Copy</button>
+          </div>
+          <textarea id="sign-out" class="mono" rows="12" readonly>{{ sign_output }}</textarea>
+        </div>
+        {% endif %}
+      </section>
+
+      <!-- Verify -->
+      <section id="panel-verify" class="tab-panel{% if tab.id == 'verify' %} is-active{% endif %}" role="tabpanel" aria-labelledby="tab-verify" {% if tab.id != 'verify' %}hidden{% endif %}>
+        <p class="panel-desc">Check a clearsigned message or a detached signature. If GnuPG says it has <strong>no public key</strong> for the signer, paste their armored <strong>public</strong> key below.</p>
+        {% if verify_attempted %}
+        <div class="banner {% if verify_ok %}banner-ok{% else %}banner-error{% endif %}">
+          {% if verify_ok %}<strong>Valid signature.</strong>{% else %}{{ verify_error or 'Invalid signature.' }}{% endif %}
+          {% if verify_username %}<div class="verify-meta">{{ verify_username }}{% if verify_key_id %} · <code>{{ verify_key_id }}</code>{% endif %}</div>{% endif %}
+          {% if verify_trust_text %}<div class="verify-meta muted">Trust: {{ verify_trust_text }}</div>{% endif %}
+        </div>
+        {% endif %}
+
+        <form method="post" action="{{ url_for('verify') }}" class="stack">
+          <label for="verify-clearsigned">Clearsigned message</label>
+          <textarea id="verify-clearsigned" name="clearsigned" class="mono" rows="14" placeholder="-----BEGIN PGP SIGNED MESSAGE-----
+Hash: SHA512
+
+…
+
+-----BEGIN PGP SIGNATURE-----
+…
+-----END PGP SIGNATURE-----">{{ verify_clearsigned or '' }}</textarea>
+
+          <label for="verify-signer-pub">Signer's public key (if needed)</label>
+          <p class="hint small hint-tight">Required when verifying someone else's signature — the app uses a fresh keyring each run. Paste <code>-----BEGIN PGP PUBLIC KEY BLOCK-----</code> …</p>
+          <textarea id="verify-signer-pub" name="signer_public_key" class="mono" rows="8" placeholder="-----BEGIN PGP PUBLIC KEY BLOCK-----">{{ verify_signer_public_key or '' }}</textarea>
+
+          <details class="detached-details">
+            <summary>Detached signature instead</summary>
+            <label for="verify-msg">Original message</label>
+            <textarea id="verify-msg" name="message" class="mono" rows="5">{{ verify_message or '' }}</textarea>
+            <label for="verify-sig">Detached signature</label>
+            <textarea id="verify-sig" name="signature" class="mono" rows="6">{{ verify_signature or '' }}</textarea>
+          </details>
+
+          <button type="submit" class="btn-primary">Verify</button>
+        </form>
+      </section>
+    </div>
+  </div>
+
+  <p class="foot-hint">Configure keys in <code>.env</code> — see <code>.env.example</code>. Use <a href="/docs">/docs</a> for JSON API.</p>
+</div>
+
+<script>
+(function() {
+  var workspace = document.getElementById('workspace');
+  if (!workspace) return;
+
+  var initial = workspace.getAttribute('data-active-tab') || 'encrypt';
+  var tabs = document.querySelectorAll('.tab');
+  var panels = document.querySelectorAll('.tab-panel');
+
+  function showTab(name) {
+    tabs.forEach(function(btn) {
+      var on = btn.getAttribute('data-tab') === name;
+      btn.classList.toggle('is-active', on);
+      btn.setAttribute('aria-selected', on ? 'true' : 'false');
+    });
+    panels.forEach(function(p) {
+      var on = p.id === 'panel-' + name;
+      p.classList.toggle('is-active', on);
+      p.hidden = !on;
+    });
+    workspace.setAttribute('data-active-tab', name);
+    if (history.replaceState) {
+      history.replaceState(null, '', '#' + name);
+    }
+  }
+
+  tabs.forEach(function(btn) {
+    btn.addEventListener('click', function() {
+      showTab(btn.getAttribute('data-tab'));
+    });
+  });
+
+  var hash = (location.hash || '').replace(/^#/, '');
+  if (hash === 'encrypt' || hash === 'decrypt' || hash === 'sign' || hash === 'verify') {
+    initial = hash;
+  }
+  showTab(initial);
+
+  document.querySelectorAll('.btn-copy').forEach(function(btn) {
+    btn.addEventListener('click', function() {
+      var id = btn.getAttribute('data-copy');
+      var el = document.getElementById(id);
+      if (!el) return;
+      el.select();
+      el.setSelectionRange(0, el.value.length);
+      var text = el.value;
+      if (navigator.clipboard && navigator.clipboard.writeText) {
+        navigator.clipboard.writeText(text).catch(function() {
+          document.execCommand('copy');
+        });
+      } else {
+        document.execCommand('copy');
+      }
+      var prev = btn.textContent;
+      btn.textContent = 'Copied';
+      setTimeout(function() { btn.textContent = prev; }, 1200);
+    });
+  });
+})();
+</script>
+{% endblock %}

@@ -1,0 +1,10 @@
+---
+description: Run terminals and shell commands from the workspace (project) root
+alwaysApply: true
+---
+
+# Project root for terminals and shell
+
+- Treat the repository root (workspace folder) as the default working directory for **all** terminal sessions and **all** agent-run shell commands—the same place you would `source .venv/bin/activate` or run app entrypoints.
+- When invoking the run-terminal tool, pass `working_directory` as the workspace root unless the user explicitly needs another path (e.g. a one-off `cd` into a subfolder for a documented script).
+- Do not assume the shell’s current directory is the project root; set it explicitly when running commands.
